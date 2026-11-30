@@ -70,3 +70,52 @@ def test_catalogue_light_names():
     from importers.scene_draft import RENDER_LIGHT
     assert RENDER_LIGHT.search("VRayLight001") and RENDER_LIGHT.search("CoronaLight012")      # render helpers
     assert not RENDER_LIGHT.search("St_Luce_Tuore_SL1592")
+
+
+# ------------------------------------------------------------------ studio review of the zal kitchenn album
+def test_copies_of_a_square_chair_get_their_turn():
+    """Six chairs round a table faced one way: the bounding box of a square chair cannot tell its turn."""
+    import types
+    from importers.scene_items import _match_place
+    base = np.array([[-250, -250, 0], [250, -250, 0], [250, 250, 0], [-250, 250, 0], [-250, 200, 800], [250, 200, 800],
+                     [0, 230, 400]], float)                    # a back on the +y side makes it asymmetric
+    part = lambda v: types.SimpleNamespace(v=v)
+
+    def unit(deg, c):
+        a = np.radians(deg)
+        R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        p = part(base @ R.T + [c[0], c[1], 0])
+        return types.SimpleNamespace(parts=[p], body=[p])
+    proto = (unit(0, (0, 0)), [base.copy()])
+    for deg in (0, 90, 180, 270):
+        x, y, a = _match_place(proto, unit(deg, (3000, 1500)))
+        assert a == deg and abs(x - 3000) < 2 and abs(y - 1500) < 2
+
+
+def test_scene_triangles_are_cut_at_the_walls_cut():
+    from sdalbum.iso3d import clip_below
+    t = np.array([[[0, 0, 0], [1000, 0, 0], [0, 0, 3000]], [[0, 0, 2000], [1, 0, 2000], [0, 1, 2500]]], float)
+    r = clip_below(t, 1450.0)
+    assert len(r) == 2 and r[:, :, 2].max() <= 1450.0 + 1e-6      # the high one gone, the tall one cut
+
+
+def test_every_sheet_note_passes_the_checks_on():
+    from sdalbum import responsibility as RS
+    assert RS.COMMON in RS.lines("floors") and RS.PER["floors"] in RS.lines("floors")
+    assert RS.lines("anything") == [RS.COMMON]
+    assert RS.lines("floors", {"responsibility_notes": False}) == []
+
+
+def test_lighting_plan_is_one_sheet_with_the_schedule(tmp_path):
+    import os
+    from sdalbum import album, model
+    ex = os.path.join(os.path.dirname(__file__), "..", "..", "examples")
+    keys = ["lighting_marks", "lighting_schedule", "lighting", "switches", "sockets"]
+    A = album.Album(model.load(os.path.join(ex, "studio-minimal", "project.json")), str(tmp_path), keys)
+    assert [t for _, _, t, *_ in A.sheets][:2] == ["План освещения", "План освещения. Привязки"]
+    P = model.load(os.path.join(ex, "studio-minimal", "project.json"))
+    P.meta["lighting_sheets"] = "separate"
+    assert len(album.Album(P, str(tmp_path / "s"), keys).sheets) == 5
+    # 11 types of fixtures and 9 switches do not fit one column: the separate sheets stay
+    U = album.Album(model.load(os.path.join(ex, "urgench-apartment", "project.json")), str(tmp_path / "u"), keys)
+    assert len(U.sheets) == 5

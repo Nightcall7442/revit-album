@@ -269,3 +269,4 @@ def summary_sheet(A, no, title, scale, key):
     col = Column(A, psp, x=24.0, top=280.0, width=188.0, bottom=24.0, spill=[(222.0, 280.0, 190.0, 24.0)])
     for ttl, widths, header, rows, aligns, total in TABLES[key](A):
         col.table(widths, header, rows, title=ttl, h=1.7, aligns=aligns, total=total, allow_band=False)
+    col.notes(A.note_lines("summary", ["Сводная ведомость собрана по всем листам альбома; марки - как на планах и развёртках."]))

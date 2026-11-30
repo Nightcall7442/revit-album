@@ -184,6 +184,19 @@ def test_fixtures_in_a_row_get_one_chain(made):
     assert len(ch) == 2                                                  # + one cross dimension of the row
 
 
+def test_a_grid_of_spots_is_dimensioned_once_each_way(made):
+    """Studio review of zal kitchenn: 1575 / 2355 repeated on every row of a spot grid is noise - one row and one
+    column get chains, the other rows / columns are read from them."""
+    from sdalbum import model
+    from sdalbum.sheets_plans import light_bindings
+    d = copy.deepcopy(made["d"])
+    d["lighting"] = [dict(kind="spot", x=x, y=y, group="Обеденный зал") for x in (7000, 8500, 10000)
+                     for y in (5000, 6000, 7000)]
+    P = model.Project(d, made["base"])
+    ch = light_bindings(P, P.room_by_name["Обеденный зал"])
+    assert len([c for c in ch if not c[2]]) == 1 and len([c for c in ch if c[2]]) == 1
+
+
 def test_a_long_wall_elevation_fits_the_sheet(made, tmp_path):
     """Sherov cafe (L-108): with the computed scene the hall got elevations of 10.5 m walls; at the fixed 1:25 they ran
     past the frame (dimensions «за рамкой листа») and under the key plan («видовые экраны перекрываются»), and the

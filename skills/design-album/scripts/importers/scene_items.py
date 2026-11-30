@@ -357,6 +357,31 @@ def _local(u, th, sign):
     return out, size, c
 
 
+def _match_place(proto, uj, step=5):
+    """[x, y, angle] that puts the kept mesh of an item onto the copy uj: the angle with the closest plan points
+    (the bounding box of a square chair cannot tell its turn - zal kitchenn: six chairs round a table all faced one
+    way), the centre from the vertex means."""
+    from scipy.spatial import cKDTree
+    u0, vs0 = proto
+    P0 = np.vstack([vs0[i][:, :2] for i, p in enumerate(u0.parts) if p in u0.body]).astype(float)
+    W = np.vstack([p.v[:, :2] for p in uj.body]).astype(float)
+    pm, wm = P0.mean(0), W.mean(0)
+    sub = lambda a, n: a[np.linspace(0, len(a) - 1, min(len(a), n)).astype(int)]
+    pc = sub(P0 - pm, 700)
+    tree = cKDTree(sub(W - wm, 3000))
+
+    def cost(deg):
+        a = math.radians(deg)
+        R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+        return float(tree.query(pc @ R.T)[0].mean())
+    best = min(range(0, 360, step), key=cost)
+    best = min(range(best - step + 1, best + step), key=cost) % 360
+    a = math.radians(best)
+    R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    c = wm - R @ pm
+    return [round(float(c[0])), round(float(c[1])), int(best)]
+
+
 def _sig(u, size):
     nv = sum(p.nv for p in u.parts)
     return (len(u.parts), nv)
@@ -490,6 +515,7 @@ def collect(rows, meshes, k, d, out_dir):
         for it in items:
             if it["_sig"] == sig and abs(it["size"][2] - size[2]) <= 30:      # same mesh (rotation changes the box)
                 it["places"].append([round(c[0]), round(c[1]), round(th + (180 if sign < 0 else 0)) % 360])
+                it["_units"].append(u)
                 it["qty"] += 1
                 if size[0] * size[1] < it["size"][0] * it["size"][1] - 1:       # the tightest box is the true size
                     it["size"] = size
@@ -499,9 +525,16 @@ def collect(rows, meshes, k, d, out_dir):
             iid = "u%d" % (len(items) + 1)
             items.append(dict(id=iid, src=u.src, parts=sorted(set(_num(n) or n for n in u.names))[:12], mats=u.mats[:12],
                               size=size, qty=1, z0=round(u.z0), places=[[round(c[0]), round(c[1]), round(th + (180 if sign < 0 else 0)) % 360]],
-                              _sig=sig, _mesh=(u, vs)))
+                              _sig=sig, _mesh=(u, vs), _units=[u]))
             if any(any("решётке последнего FFD" in n for n in (p.row.get("geom_notes") or [])) for p in u.body):
                 items[-1]["outline_only"] = True           # its shape is a lattice box, not the piece (L-107)
+    for it in items:                                  # the turn of every copy: matched to the kept mesh
+        units = it.pop("_units")
+        if len(units) > 1:
+            try:
+                it["places"] = [_match_place(it["_mesh"], uj) for uj in units]
+            except Exception:
+                pass
     for it in items:
         u, vs = it.pop("_mesh")
         # sound: the mesh is the scene's own (computed modifier stack, counts checked) - big faces are real faces

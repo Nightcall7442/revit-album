@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Colour axonometric 'dollhouse' of the project (walls cut at +1.45 m, floors, furniture blocks)."""
+import os
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -356,6 +357,57 @@ def _prism_tris(poly, z0, z1):
     return T
 
 
+def clip_below(tr, cut):
+    """Triangles (n×3×3) cut by the plane z = cut, the part below kept: a tall cabinet stops at the cut of the walls
+    instead of standing up through it."""
+    below = tr[:, :, 2] <= cut
+    nb = below.sum(1)
+    out = [tr[nb == 3]]
+    for t, b in zip(tr[(nb > 0) & (nb < 3)], below[(nb > 0) & (nb < 3)]):
+        poly = []
+        for i in range(3):
+            a, c = t[i], t[(i + 1) % 3]
+            ba, bc = b[i], b[(i + 1) % 3]
+            if ba:
+                poly.append(a)
+            if ba != bc:
+                k = (cut - a[2]) / (c[2] - a[2])
+                poly.append(a + k * (c - a))
+        for j in range(1, len(poly) - 1):
+            out.append(np.array([[poly[0], poly[j], poly[j + 1]]]))
+    return np.concatenate(out) if len(out) > 1 else out[0]
+
+
+def _room_scene(P, cut):
+    """Triangles and colours of the scene objects in the rooms (import/room_meshes.npz), cut at `cut`; None without."""
+    import json as _json
+    from . import items3d
+    rel = (P.meta or {}).get("room_meshes")
+    if not rel:
+        return None
+    path = rel if os.path.isabs(rel) else os.path.join(P.base_dir or ".", rel)
+    if not os.path.isfile(path):
+        return None
+    z = np.load(path)
+    names = _json.loads(str(z["names"]))
+    mats = _json.loads(str(z["mats"]))
+    sh = (P.meta or {}).get("scene_shift") or [0, 0]
+    T, C = [], []
+    for i, (nm, mt) in enumerate(zip(names, mats)):
+        v = z["v%d" % i].astype(float)
+        v[:, 0] += sh[0]
+        v[:, 1] += sh[1]
+        f = z["f%d" % i]
+        f = f[(f < len(v)).all(1)]
+        tr = clip_below(v[f], cut)
+        if not len(tr):
+            continue
+        rgb = items3d.COLORS.get(items3d.family(mt, nm), items3d.COLORS[None])
+        T.extend(tr)
+        C.extend([tuple(rgb)] * len(tr))
+    return (T, C) if T else None
+
+
 def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT):
     """The dollhouse with the real furniture of the scene: the item meshes (also of the bought pieces that have no
     sketch) at their places, the rest as blocks; floors coloured by zone, boxes, walls cut at +1.45."""
@@ -389,6 +441,11 @@ def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT
         add(_prism_tris(shp, 0.0, min(cut, b.get("h", 1200))), rgb)
     covered = []
     items = list((d or {}).get("items") or P.d.get("items") or []) + list((d or {}).get("_items_bought") or P.d.get("_items_bought") or [])
+    scene = _room_scene(P, cut)
+    if scene is not None:                       # the scene itself: every part as in 3ds Max, each copy at its turn
+        T.extend(scene[0])
+        C.extend(scene[1])
+        items = []
     for it in items:
         if it.get("kind") in ("chandelier", "sconce") or (it.get("z0") or 0) > cut:
             continue
@@ -421,7 +478,7 @@ def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT
             except Exception:
                 pass
     cov = unary_union(covered) if covered else Polygon()
-    for f in P.furniture:                        # what the models do not cover: blocks
+    for f in ([] if scene is not None else P.furniture):     # what the models do not cover: blocks
         kd = f.get("kind", "furn")
         if kd in SKIP:
             continue

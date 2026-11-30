@@ -43,7 +43,9 @@ def test_light_marks_by_prefix(urgench):
 
 def test_lighting_sheets_build_clean(tmp_path):
     from sdalbum import album, model, qa
-    A = album.Album(model.load(URGENCH), str(tmp_path), ["lighting_marks", "lighting_schedule", "lighting", "switches", "sockets"])
+    P = model.load(URGENCH)
+    P.meta["lighting_sheets"] = "separate"            # the reference album's four sheets (default: one plan)
+    A = album.Album(P, str(tmp_path), ["lighting_marks", "lighting_schedule", "lighting", "switches", "sockets"])
     titles = [t for _, _, t, *_ in A.sheets]
     assert titles == ["План освещения. Маркировка", "Ведомость светильников", "План освещения. Привязки",
                       "План выключателей и групп", "План розеток и электровыводов"]

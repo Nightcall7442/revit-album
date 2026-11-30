@@ -148,8 +148,10 @@ def lighting_schedule(A, no, title, scale):
     for t in types:
         rooms = ", ".join(sorted({f.get("group", "") for f in t["fixtures"]} - {""}))
         rows.append([t["mark"], _picture(A, t), t["desc"], str(len(t["fixtures"])), rooms, _mount(t)])
-    rh = max(9.0, min(22.0, (272.0 - 40.0 - 6.0 - 6.0 - 4.5) / (len(rows) + 1)))   # down to the stamp B strip
-    S.table(psp, 24.0, 272.0, [16, 34, 150, 14, 70, 74], ["Марка", "Изображение", "Наименование", "Кол.", "Помещения",
-                                                         "Монтаж"], rows, h=1.9, row_h=rh, head_h=6.0,
-            aligns=["C", "C", "L", "C", "L", "L"], title="* Ведомость светильников",
-            total=["", "", "Общий итог", str(sum(len(t["fixtures"]) for t in types)), "", ""])
+    lines = A.note_lines("lighting_marks", ["Светильники - по 3D-модели дизайнера."])
+    rh = max(9.0, min(22.0, (272.0 - 40.0 - 6.0 - 6.0 - 4.5 - S.notes_height(lines, 300.0) - 4.0) / (len(rows) + 1)))
+    yb = S.table(psp, 24.0, 272.0, [16, 34, 150, 14, 70, 74], ["Марка", "Изображение", "Наименование", "Кол.", "Помещения",
+                                                              "Монтаж"], rows, h=1.9, row_h=rh, head_h=6.0,
+                 aligns=["C", "C", "L", "C", "L", "L"], title="* Ведомость светильников",
+                 total=["", "", "Общий итог", str(sum(len(t["fixtures"]) for t in types)), "", ""])
+    S.notes(psp, 24.0, yb - 4.0, lines, 300.0)

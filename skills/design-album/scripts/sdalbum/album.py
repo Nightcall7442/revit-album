@@ -40,7 +40,7 @@ SHEET_TITLES = {
 DEFAULT_ORDER = ["cover", "contents", "general", "sections", "measured", "partitions", "finishes", "finishes_3d", "floors", "plinths", "heating",
                  "ceilings", "cornices", "furniture", "furniture_dims", "furniture_3d", "lighting_marks", "lighting_schedule",
                  "lighting", "switches", "sockets", "el_fittings", "el_outputs",
-                 "plumbing", "elev_key", "elevations", "openings", "windows", "items", "visuals",
+                 "plumbing", "elev_key", "elevations", "items", "visuals",
                  "summary_finishes", "summary_doors", "summary_electric", "summary_moldings", "summary_glass"]   # order of the reference album
 
 
@@ -194,8 +194,8 @@ class Column:
         if not lines:
             return
 
-        hn = S.NOTE_H                        # a long note in a short column: smaller lettering first (down to 1.8)
-        while hn > 1.8 + 1e-6 and self.y - S.notes_height(lines, self.w - 1, hn) < self.bottom:
+        hn = S.NOTE_H                        # a long note in a short column: smaller lettering first (down to 1.6)
+        while hn > 1.6 + 1e-6 and self.y - S.notes_height(lines, self.w - 1, hn) < self.bottom:
             hn = round(hn - 0.1, 2)
 
         def need_at(wd):                     # the same wrapping S.notes does: the estimate is the drawing
@@ -359,9 +359,19 @@ class Album:
                 continue
             if not SP.has_data(self, key) or not SM.has_data(self, key) or not SX.has_data(self, key):
                 continue
+            # one «План освещения» (fixtures with marks, switches and control lines, the schedule in the corner)
+            # instead of the marking + schedule + switch sheets (studio review); «separate» - the reference album
+            if not hasattr(self, "_light_one"):     # (one plan only when its column holds it - else the reference's)
+                self._light_one = (P.meta.get("lighting_sheets") or "combined") != "separate" and \
+                    "lighting_marks" in self.sheet_keys and SP.lighting_plan_fits(self)
+            combined = self._light_one
+            if combined and key in ("lighting_schedule", "switches"):
+                continue
             fn, scale = reg[key]
             n += 1
             ttl = SHEET_TITLES[key]
+            if combined and key == "lighting_marks":
+                fn, ttl = SP.lighting_plan, "План освещения"
             if key == "general" and "contents" in self.sheet_keys:     # reference album: the explanatory note
                 ttl = "Пояснительная записка"
                 fn = SM.explanatory_sheet
@@ -467,12 +477,14 @@ class Album:
             S.text(psp, note, (x + S.tw(title, h, True) + 3.0, y), hn, "BOTTOM_LEFT", rgb=(120, 120, 120))
 
     def note_lines(self, key, default):
+        """The sheet's notes + the draftsman's notes of responsibility (responsibility.py: who checks what on site)
+        + the project's additions; a list in project.json notes.<key> replaces them all."""
+        from . import responsibility as RS
         o = self.P.notes.get(key)
-        if o is None:
-            return default
-        if isinstance(o, dict):
-            return list(default) + list(o.get("add", []))
-        return list(o)
+        if o is not None and not isinstance(o, dict):
+            return list(o)
+        add = list(o.get("add", [])) if isinstance(o, dict) else []
+        return list(default) + add + [x for x in RS.lines(key, self.P.meta) if x not in default and x not in add]
 
     # ------------------------------------------------------------------ build / output
     def build(self, heal=True):

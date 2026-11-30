@@ -534,6 +534,7 @@ def main(path, out, units=None, cut=1100.0, floor=0.0):
     _surfaces(live, meshes, k, d, out)
     _items(live, meshes, k, d, out)
     _elev(live, meshes, k, d, out)
+    _room(live, meshes, k, d, out)
     print("units:", u, "(guess from storey %s)" % (round(H, 1) if H else "-") if not units else "")
     print("nodes:", len(rows), " meshes:", len(meshes), " ->", out)
     meshes.clear()                              # the parsed .max (gigabytes) is not needed by the album build
@@ -843,6 +844,22 @@ def _elev(rows, meshes, k, d, out):
     p = os.path.join(out, "draft_project.json")
     dd = json.load(open(p, encoding="utf-8"))
     dd.setdefault("meta", {})["elev_meshes"] = os.path.join(os.path.basename(out), os.path.basename(pth))
+    json.dump(dd, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+def _room(rows, meshes, k, d, out):
+    """Meshes of everything in the rooms -> import/room_meshes.npz (the 3D view of the furniture draws the scene)."""
+    from importers import scene_elev
+    try:
+        pth = scene_elev.save_room(rows, meshes, k, d, out)
+    except Exception as ex:
+        print("3D: объекты сцены не сохранены (%r)" % (ex,))
+        return
+    if not pth:
+        return
+    p = os.path.join(out, "draft_project.json")
+    dd = json.load(open(p, encoding="utf-8"))
+    dd.setdefault("meta", {})["room_meshes"] = os.path.join(os.path.basename(out), os.path.basename(pth))
     json.dump(dd, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 

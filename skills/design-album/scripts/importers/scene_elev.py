@@ -79,3 +79,55 @@ def save(rows, meshes, k, d, out):
                         cats=np.array(json.dumps(cats)), **arrays)
     print("elevations: объектов у стен %d -> %s" % (len(names), os.path.basename(p)))
     return p
+
+
+ROOM_SKIP = re.compile(r"camera|vray|corona|target|curtain|штор|tulle|тюль|skylight|\bsun\b|"
+                       r"window|windoor|wind_?door|\brama\b|glazing", re.I)      # (by name or material: the walls
+                                                                                  # and the openings are drawn apart)
+
+
+def save_room(rows, meshes, k, d, out, top=1600.0):
+    """Meshes of everything standing in the rooms below `top` (the 3D views cut the walls lower) with their materials
+    -> import/room_meshes.npz: the 3D view of the furniture is the scene itself, every part as in 3ds Max (studio
+    review of zal kitchenn: blocks instead of the kitchen, the chairs all facing one way)."""
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+    walls = [w for w in d.get("walls", []) if w.get("kind") == "existing" and w.get("rect")]
+    if not walls:
+        return None
+    mass = unary_union([box(*w["rect"]) for w in walls])
+    srcs = {str(w.get("source")) for w in walls}
+    hull = mass.convex_hull
+    arrays, names, mats = {}, [], []
+    total = 0
+    for r in rows:
+        idx = r.get("idx")
+        if idx not in meshes or not r.get("bbox") or r.get("skip"):
+            continue
+        name = r.get("name") or ""
+        if name in srcs or ROOM_SKIP.search(name + " " + " ".join(r.get("materials") or [r.get("material") or ""])):
+            continue
+        (x0, y0, z0), (x1, y1, z1) = r["bbox"]
+        if z0 > top or (z1 - z0 < 15 and (x1 - x0) * (y1 - y0) > 2e6):       # hung high; floor / ceiling planes
+            continue
+        fp = box(x0, y0, x1, y1)
+        if not hull.buffer(50).contains(fp.centroid) or fp.area > 0.6 * hull.area:
+            continue
+        _, vw, faces = meshes[idx]
+        v = (np.asarray(vw, float) * k).astype(np.float32)
+        from importers.max_scene import _tri
+        f = np.asarray(list(_tri(faces)), np.int32).reshape(-1, 3)
+        if not len(f):
+            continue
+        i = len(names)
+        arrays["v%d" % i], arrays["f%d" % i] = v, f
+        names.append(name)
+        mats.append(" ".join(r.get("materials") or [r.get("material") or ""]))
+        total += len(f)
+    if not names:
+        return None
+    p = os.path.join(out, "room_meshes.npz")
+    np.savez_compressed(p, names=np.array(json.dumps(names, ensure_ascii=False)),
+                        mats=np.array(json.dumps(mats, ensure_ascii=False)), **arrays)
+    print("3D: объектов помещений %d (%d треугольников) -> %s" % (len(names), total, os.path.basename(p)))
+    return p

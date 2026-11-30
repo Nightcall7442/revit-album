@@ -12,7 +12,10 @@ def _sheet(path, key, tmp_path):
     from sdalbum import album
     from sdalbum.placer import flush_all
     from sdalbum import model
-    A = album.Album(model.load(path), str(tmp_path))
+    keys = list(album.DEFAULT_ORDER)
+    if key not in keys:                       # a sheet not in the default album (openings, windows): planned with it
+        keys.insert(keys.index("items"), key)
+    A = album.Album(model.load(path), str(tmp_path), keys)
     for no, k, title, scale, fn, arg in A.sheets:
         if k == key:
             fn(A, no, title, scale) if arg is None else fn(A, no, title, scale, arg)

@@ -269,4 +269,12 @@ def nodes_sections(A, no, title, scale):
         h = (win[3] - win[1]) / k
     n += 1
     yb = S.view_title(psp, 240.0, 272.0, "Узел %d. Высотные данные, заложенные при проектировании" % n, "1:%d" % k)
-    A.vp(psp, off, win, (240.0, yb - 2.0 - h), k)
+    rr = A.vp(psp, off, win, (240.0, yb - 2.0 - h), k)
+    lines = A.note_lines("sections", [
+        "Пироги пола - по составу из проекта; толщина без указания в материале принята типовой (помечено «уточнить»).",
+        "Чистовые покрытия разных помещений - в одном уровне ±0,000; разницу толщин добирает стяжка.",
+    ])
+    y_n, hn = min(rr[1] - 8.0, 120.0), None          # under the heights, above the stamp B strip (top 20)
+    while y_n - S.notes_height(lines, 168.0, hn) < 26.0 and (hn or S.NOTE_H) > 1.6:
+        hn = round((hn or S.NOTE_H) - 0.1, 2)
+    S.notes(psp, 235.0, y_n, lines, 168.0, h=hn)

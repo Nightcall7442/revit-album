@@ -1286,15 +1286,21 @@ def openings_schedule(A, no, title, scale):
     for m, spec, cnt in specs:
         t = P.opening_types.get(spec["mark"], {})
         rows.append([m, t.get("oboz", ""), t.get("name", ""), str(cnt), ", ".join(spec["rooms"]), t.get("note", "")])
-    S.table(psp, 24, 128, [16, 30, 92, 10, 52, 188], ["Марка", "Обозначение", "Наименование", "Кол.", "Помещение", "Примечание"],
-            rows, h=1.75, aligns=["C", "L", "L", "C", "L", "L"], title="Спецификация элементов заполнения проёмов", head_h=6.0)
-    S.notes(psp, 24, 58, A.note_lines("openings", [
+    yb = S.table(psp, 24, 128, [16, 30, 92, 10, 52, 188], ["Марка", "Обозначение", "Наименование", "Кол.", "Помещение",
+                                                            "Примечание"],
+                 rows, h=1.75, aligns=["C", "L", "L", "C", "L", "L"], title="Спецификация элементов заполнения проёмов",
+                 head_h=6.0)
+    lines = A.note_lines("openings", [
         "Размеры проёмов - в чистоте; размеры блоков уточнить при заказе по факту.",
         "Схемы открывания: основание треугольника - сторона петель, вершина - сторона ручки; сплошные линии - "
         "поворотное открывание, штриховые - откидное. Двери - вид со стороны открывания (лев./прав. по ГОСТ 475), "
         "окна - изнутри помещения.",
         "Штриховка в проёме - заделка между блоком и проёмом (выполняет монтажник дверей).",
-    ]), 150)
+    ])
+    y_n, hn = min(58.0, yb - 6.0), None               # under the table, the whole width, above the stamp B strip
+    while y_n - S.notes_height(lines, 380.0, hn) < 24.0 and (hn or S.NOTE_H) > 1.6:
+        hn = round((hn or S.NOTE_H) - 0.1, 2)
+    S.notes(psp, 24, y_n, lines, 380.0, h=hn)
 
 
 # ------------------------------------------------------------------ windows and shop fronts (types, glazing, node)

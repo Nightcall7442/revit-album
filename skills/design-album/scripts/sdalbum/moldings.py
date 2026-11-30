@@ -125,14 +125,15 @@ def summary_sheet(A, no, title, scale, key=None):
     total = ["", "", "Общий итог (с запасом 10%% - %s)" % fmt(sum(r["length"] for r in data.values()) * 1.1),
              fmt(sum(r["length"] for r in data.values()))]
     row_h = 24.0
-    per = int((280.0 - 30.0 - 12.0) // row_h)
+    per = int((280.0 - 30.0 - 12.0 - 40.0) // row_h)          # (room for the notes under the table)
     x = 24.0
     i = 0
+    yb = 280.0
     while i < len(rows):
         part = rows[i:i + per]
         geo = []
         last = i + per >= len(rows)
-        S.table(psp, x, 280.0, widths, header, part, h=2.0, row_h=row_h, head_h=6.0, aligns=["C", "C", "L", "C"],
+        yb = S.table(psp, x, 280.0, widths, header, part, h=2.0, row_h=row_h, head_h=6.0, aligns=["C", "C", "L", "C"],
                 title="Спецификация молдингов" if i == 0 else "Спецификация молдингов (продолжение)",
                 total=total if last else None, out_rows=geo)
         for j, (top, hh) in enumerate(geo[:len(part)]):
@@ -141,6 +142,11 @@ def summary_sheet(A, no, title, scale, key=None):
             _draw_profile(psp, profs[i + j], x + widths[0] + widths[1] / 2.0 + 1.0, top - hh / 2.0 - 1.0,
                           widths[1] - 10.0, hh - 8.0, (w * 0.4, w))
         i += per
-        x += sum(widths) + 12.0
+        if i < len(rows):
+            x += sum(widths) + 12.0
         if x + sum(widths) > 412.0:
             break
+    S.notes(psp, x - 5.0, yb - 6.0, A.note_lines("summary", [
+        "Профили - сечения сеток молдингов из 3D-модели; артикул подбирается по каталогу производителя по профилю и "
+        "размерам, замена согласуется с дизайнером.",
+    ]), sum(widths))

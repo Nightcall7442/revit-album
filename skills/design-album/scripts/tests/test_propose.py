@@ -117,8 +117,8 @@ def test_kitchen_worktop_sockets_clear_of_sink_and_hob(urgench_proposed):
     d3, log, rest = urgench_proposed
     sink = Polygon(next(f["poly"] for f in d3["furniture"] if f["kind"] == "sink")).centroid
     hob = Polygon(next(f["poly"] for f in d3["furniture"] if f["kind"] == "hob")).centroid
-    top = [s for s in d3["sockets"] if s["h"] == 1100 and s.get("note") == "над столешницей"]
-    assert len(top) == 2
+    top = [s for s in d3["sockets"] if s["h"] == 1100 and (s.get("note") or "").startswith("над столешницей")]
+    assert len(top) >= 2                                  # every 1.5 m of the worktop (studio review), off the sink / hob
     for s in top:
         assert abs(s["y"] - sink.y) >= 300 and abs(s["y"] - hob.y) >= 350
 

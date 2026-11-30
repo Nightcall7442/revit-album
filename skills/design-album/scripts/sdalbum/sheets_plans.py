@@ -1332,11 +1332,25 @@ def light_bindings(P, rm, tol=30.0, gap=4200.0):
             return
         v = p[axis] - d1 if (d2 is None or (d1 is not None and d1 <= d2)) else p[axis] + d2
         out.append(([p[axis], v], p[1 - axis], axis == 1))
+    def repeats(r, axis, done, other):
+        """A row of a regular grid that repeats a row already dimensioned (same positions along it) and whose every
+        fixture is bound across by the other direction: no chain of its own - one row and one column of a grid are
+        dimensioned, not every one (studio review: «слишком много повторенных размеров»)."""
+        if not all(q in other for q in r):
+            return False
+        return any(len(d) == len(r) and all(abs(a[axis] - b[axis]) <= tol for a, b in zip(d, r)) for d in done)
+    done_h, done_v = [], []
     for r in rh:
+        if repeats(r, 0, done_h, in_v):
+            continue
+        done_h.append(r)
         along(r, 0)
         if not any(q in in_v for q in r):
             cross(r[0], 1)
     for r in rv:
+        if repeats(r, 1, done_v, in_h):
+            continue
+        done_v.append(r)
         along(r, 1)
         if not any(q in in_h for q in r):
             cross(r[0], 0)
@@ -1378,11 +1392,54 @@ def lighting_switch(A, no, title, scale):
     return lighting(A, no, title, scale, mode="switch")
 
 
+def _switch_rows(P):
+    MODE = {"pass": " (проходной)", "cross": " (перекрёстный)"}
+    out = []
+    for s in P.switches:
+        ctrl = "; ".join("%s - %s%s" % (c.get("key", ""), c.get("desc", c.get("group", "")), MODE.get(c.get("mode"), ""))
+                         for c in s.get("controls", []))
+        if s.get("pass_through") and not any(c.get("mode") for c in s.get("controls", [])):
+            ctrl = (ctrl + " (проходной)") if ctrl else s.get("note", "проходной")
+        out.append([s["id"], str(s.get("keys", 1)), str(s.get("h", 900)), ctrl])
+    return out
+
+
+def lighting_plan_fits(A):
+    """Whether the schedule of the fixtures, the switches and the notes fit the column of one «План освещения» even in
+    the smallest lettering; else the album keeps the separate sheets (a big flat: 11 types, 9 switches)."""
+    from . import sheets_light as SL
+    from .album import COL_A_TOP, COL_A_BOTTOM, COL_A_W
+    P = A.P
+    w = COL_A_W
+    sc = lambda ws: [x * w / float(sum(ws)) for x in ws]
+    types = SL.light_types(P)
+    need = 0.0
+    if types:
+        need += S.table_height(sc([10, 12, 50, 9, 28]), ["Марка", "УО", "Наименование", "Кол.", "Монтаж"],
+                               [[t["mark"], "", t["desc"], "1", SL._mount(t)] for t in types], 1.5, 5.0,
+                               "* Ведомость светильников", total=["", "", "Общий итог", "1", ""]) + 5.0
+    rows = _switch_rows(P)
+    if rows:
+        need += S.table_height(sc([10, 10, 10, 79]), ["Марка", "Клав.", "h, мм", "Управление"], rows, 1.5, 5.0,
+                               "Выключатели") + 5.0
+    need += 26.0                                           # the legend: the switch and the control line
+    need += S.notes_height(A.note_lines("lighting_plan", ["x" * 100] * 2 + ["x" * 90] * 3), w - 1, 1.8)
+    return need <= (COL_A_TOP - COL_A_BOTTOM)
+
+
+def lighting_plan(A, no, title, scale):
+    """«План освещения» (studio review of zal kitchenn): the fixtures with their marks, the switches with the
+    control lines - what lights what - and the schedule of the fixtures in the corner, one sheet instead of the
+    marking, the schedule and the switch sheets; the bindings stay a sheet of their own."""
+    return lighting(A, no, title, scale, mode="plan")
+
+
 def lighting(A, no, title, scale, mode="all"):
     P = A.P
     k = A.plan_k
     sw_on = mode != "bind"
-    bind_on = mode != "switch"
+    bind_on = mode not in ("switch", "plan")
+    marks_on = mode == "plan"
     psp, sp, occ = A.plan_sheet(no, title, scale, "Светильники, выключатели, группы управления. Привязки - по центрам светильников")
     Y.furniture_ghost(sp, P, k)
     Y.draw_walls(sp, P, k)
@@ -1418,6 +1475,13 @@ def lighting(A, no, title, scale, mode="all"):
         place_text(sp, occ, r_["key"], cands, 1.8 * k, bold=True, rgb=(190, 40, 40), mask=True)
     for s in (P.switches if sw_on else []):
         label_near(A, sp, occ, s["id"], sw_c[s["id"]], h=1.9, bold=True, dists=(3.2, 4.5, 6.0, 8.0))
+    from . import sheets_light as SL
+    types = SL.light_types(P) if marks_on else []
+    for t in types:                               # marks of the fixtures, without frames (reference album)
+        for f in t["fixtures"]:
+            p_ = ((f["x"] + f["x2"]) / 2.0, (f["y"] + f["y2"]) / 2.0) if f["kind"] in ("track", "linear", "led") \
+                else (f["x"], f["y"])
+            label_near(A, sp, occ, t["mark"], p_, h=1.9, dists=(2.6, 3.6, 5.0, 7.0), rgb=(20, 20, 20))
     # LED lengths
     for f in P.lighting:
         if f["kind"] != "led":
@@ -1448,8 +1512,13 @@ def lighting(A, no, title, scale, mode="all"):
             kinds.append(f["kind"])
     spec = P.d.get("lighting_spec", {})
     items = []
-    if mode == "switch" and A.sheet_no("lighting_marks") is not None:
-        kinds = []                           # the fixtures are on the marking sheet: here the switches and the lines
+    if (mode == "switch" and A.sheet_no("lighting_marks") is not None) or marks_on:
+        kinds = []                           # the fixtures are on the marking sheet / in the schedule of this one
+    if marks_on and types:
+        col.table([10, 12, 50, 9, 28], ["Марка", "УО", "Наименование", "Кол.", "Монтаж"],
+                  [[t["mark"], SL._icon(t), t["desc"], str(len(t["fixtures"])), SL._mount(t)] for t in types],
+                  title="* Ведомость светильников", h=1.5, aligns=["C", "C", "L", "C", "L"], head_h=5.0,
+                  total=["", "", "Общий итог", str(sum(len(t["fixtures"]) for t in types)), ""])
     for kd in kinds:
         fx = [f for f in P.lighting if f["kind"] == kd]
         if kd == "led":
@@ -1466,22 +1535,19 @@ def lighting(A, no, title, scale, mode="all"):
         items.append((_lg_sym(lambda p, cx, cy: S.line(p, (cx - 6, cy), (cx + 6, cy), "SD_Таблицы", S.C_RED, 25)),
                       ["Привязки светильников к стенам, мм", "-", ""]))
     col.legend_table(items, ["Эскиз", "Наименование", "Кол.", "Группа"], [15, 54, 10, 30], aligns=["C", "L", "C", "L"])
-    sw_rows = []
-    MODE = {"pass": " (проходной)", "cross": " (перекрёстный)"}
-    for s in P.switches:
-        ctrl = "; ".join("%s - %s%s" % (c.get("key", ""), c.get("desc", c.get("group", "")), MODE.get(c.get("mode"), ""))
-                         for c in s.get("controls", []))
-        if s.get("pass_through") and not any(c.get("mode") for c in s.get("controls", [])):
-            ctrl = (ctrl + " (проходной)") if ctrl else s.get("note", "проходной")
-        sw_rows.append([s["id"], str(s.get("keys", 1)), str(s.get("h", 900)), ctrl])
-    if sw_on and sw_rows:
-        col.table([10, 10, 10, 79], ["Марка", "Клав.", "h, мм", "Управление"], sw_rows, title="Выключатели", h=1.5,
-                  aligns=["C", "C", "C", "L"], head_h=5.0)
-    col.notes(A.note_lines("lighting", [
+    sw_rows = _switch_rows(P)
+    notes_ = A.note_lines("lighting_plan" if marks_on else "lighting", ([
+        "Марки светильников - по ведомости на этом листе; привязки к стенам - лист «План освещения. Привязки».",
+        "Модели, мощность и цветовую температуру светильников заказчик / дизайнер согласует до закупки.",
+    ] if marks_on else []) + [
         "Высота выключателей - 900 мм, у кровати - 700 мм от чистого пола (если не указано иное).",
         "Блоки питания LED / треков - в доступных местах с ревизией.",
         "Споты и линейные модули на шинопроводе перемещаемые: положение показано условно, привязан шинопровод.",
-    ]))
+    ])
+    if sw_on and sw_rows:                     # (keeps room for the notes: else under the plan / beside it)
+        col.table([10, 10, 10, 79], ["Марка", "Клав.", "h, мм", "Управление"], sw_rows, title="Выключатели", h=1.5,
+                  aligns=["C", "C", "C", "L"], head_h=5.0, reserve=S.notes_height(notes_, col.w - 1, 1.8) + 2.0)
+    col.notes(notes_)
 
 
 def _lg_light(kind):

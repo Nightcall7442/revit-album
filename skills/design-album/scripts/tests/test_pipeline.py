@@ -19,7 +19,7 @@ def test_make_from_dxf_gives_full_album(tmp_path):
     rep = pipeline.make(src, str(tmp_path / "out"), png=False, say=lambda *a: None)
     assert rep["status"] == "ok", rep
     titles = " ".join(rep["sheets"])
-    for t in ("Обмерный план", "План освещения", "План розеток", "План полов", "Ведомость заполнения проёмов"):
+    for t in ("Обмерный план", "План освещения. Привязки", "План розеток", "План полов"):   # (openings: on request)
         assert t in titles
     md = open(tmp_path / "out" / "report.md", encoding="utf-8").read()
     assert "Вопросы к заказчику" in md and "Проектное предложение" in md

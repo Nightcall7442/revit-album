@@ -666,6 +666,8 @@ def _sockets(d, P, log):
             _bed_sockets(P, r, mine, out)
             _tv_sockets(P, r, mine, out)
             _ac_outlet(P, r, out, mine)
+            if any(f.get("kind") == "kitchen_base" for f, g in mine):   # a kitchen-living room: the worktop too
+                _kitchen_sockets(P, r, mine, out)
             need = int(math.ceil(r["perimeter"] / 4.0 - 1e-9))
         elif cls == "kitchen":
             _kitchen_sockets(P, r, mine, out)
@@ -705,6 +707,11 @@ def _sockets(d, P, log):
     else:
         _note(d, "sockets", "Количество розеток - не менее норм СП 256.1325800 (жилая комната - 1 на каждые 4 м периметра, кухня - "
                             "не менее 4, коридор - 1 на 10 м²). Проектное предложение - уточнить по расстановке техники.")
+    if any(s_.get("note", "").startswith("над столешницей, шаг") for s_ in out):
+        _note(d, "sockets", "Розетки над столешницей расположены с шагом %d мм, так как расстановка кухонной техники на момент "
+                            "проектирования не известна. Окончательные места розеток и выводов под технику (варочная панель, "
+                            "духовой шкаф, ПММ, холодильник, вытяжка) определяются по проекту кухни изготовителя мебели и "
+                            "согласуются заказчиком до начала электромонтажных работ." % KITCHEN_STEP)
     L(log, "розетки", "розетки и выводы: " + "; ".join(notes), len(out))
 
 
@@ -810,36 +817,74 @@ def _ac_outlet(P, r, out, mine=()):
         out.append(_pt("КОНД", q, h, n, note="кондиционер", count=False))
 
 
+KITCHEN_STEP = 1500      # sockets over the worktop when the appliances are not placed yet (studio review)
+
+
+def _kitchen_runs(P, r, kb):
+    """Kitchen base units against one wall -> runs: [(back side of the first unit, lo, hi, units)] - the modules of
+    a kitchen model are separate pieces, the worktop over them is one."""
+    runs = []
+    for f, g in kb:
+        back = T.back_side(P, g, r)
+        if back is None:
+            continue                                  # an island: no wall behind it
+        seg, n, q = back
+        x0, y0, x1, y1 = g.bounds
+        vert = abs(n[0]) > 0.5
+        lo, hi = (y0, y1) if vert else (x0, x1)
+        line = q[0] if vert else q[1]
+        for ru in runs:
+            if ru["n"] == n and abs(ru["line"] - line) <= 60 and lo <= ru["hi"] + 60 and hi >= ru["lo"] - 60:
+                ru["lo"], ru["hi"] = min(ru["lo"], lo), max(ru["hi"], hi)
+                ru["g"].append(g)
+                break
+        else:
+            runs.append(dict(n=n, line=line, lo=lo, hi=hi, q=q, vert=vert, g=[g]))
+    merged = True                                     # modules come in any order: runs that meet are one run
+    while merged:
+        merged = False
+        for i in range(len(runs)):
+            for j in range(i + 1, len(runs)):
+                a, b = runs[i], runs[j]
+                if a["n"] == b["n"] and abs(a["line"] - b["line"]) <= 60 and a["lo"] <= b["hi"] + 60 and \
+                        b["lo"] <= a["hi"] + 60:
+                    a["lo"], a["hi"], a["g"] = min(a["lo"], b["lo"]), max(a["hi"], b["hi"]), a["g"] + b["g"]
+                    del runs[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return runs
+
+
 def _kitchen_sockets(P, r, mine, out):
     kb = [(f, g) for f, g in mine if f.get("kind") == "kitchen_base"]
     sinks = [g.centroid for f, g in mine if f.get("kind") == "sink"]
     hobs = [g.centroid for f, g in mine if f.get("kind") == "hob"]
+    for ru in _kitchen_runs(P, r, kb):
+        n, q, vert, lo, hi = ru["n"], ru["q"], ru["vert"], ru["lo"], ru["hi"]
+        base = q[1] if vert else q[0]
+        t = (-n[1], n[0])
+        sgn = t[1] if vert else t[0]
+        avoid = [((c.y if vert else c.x), 300) for c in sinks] + [((c.y if vert else c.x), 350) for c in hobs]
+        # the appliances are not placed yet: a double socket every 1.5 m of the worktop, from 300 off its end
+        pos = [lo + min(300.0, (hi - lo) / 2.0)]
+        while pos[-1] + KITCHEN_STEP <= hi - 150:
+            pos.append(pos[-1] + KITCHEN_STEP)
+        for s_ in pos:
+            for c, rr in avoid:                       # off the sink / hob
+                if abs(s_ - c) < rr:
+                    s_ = c + rr if c + rr <= hi - 150 else c - rr
+            _add(out, P, r, q, n, (s_ - base) * sgn, "Р2", 1100, "над столешницей, шаг %d мм" % KITCHEN_STEP)
     for f, g in kb:
         back = T.back_side(P, g, r)
         if back is None:
             continue
         seg, n, q = back
-        x0, y0, x1, y1 = g.bounds
         vert = abs(n[0]) > 0.5
-        lo, hi = (y0, y1) if vert else (x0, x1)
         base = q[1] if vert else q[0]
         t = (-n[1], n[0])
         sgn = t[1] if vert else t[0]
-        avoid = [((c.y if vert else c.x), 300) for c in sinks] + [((c.y if vert else c.x), 350) for c in hobs]
-        cands = []
-        s = lo + 150
-        while s <= hi - 150:
-            if all(abs(s - c) >= rr for c, rr in avoid):
-                cands.append(s)
-            s += 50
-        picks = []
-        if cands:
-            picks.append(cands[0])
-            far = max(cands, key=lambda v: abs(v - cands[0]))
-            if abs(far - cands[0]) >= 600:
-                picks.append(far)
-        for s in picks:
-            _add(out, P, r, q, n, (s - base) * sgn, "Р2", 1100, "над столешницей")
         for c in hobs:
             if g.buffer(50).contains(c):
                 along = ((c.y if vert else c.x) - base) * sgn
