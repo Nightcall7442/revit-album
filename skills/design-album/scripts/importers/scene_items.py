@@ -28,7 +28,11 @@ SKIP = re.compile(
     r"monstera|flower|vase|decorative_set|airpod|cup|coffee_shop|bar_counter|mazzer|victoria|arduino|hicold|fridge|"
     r"conditioner|cassette|duct|diffuser|holder|tube|toilet|sink|basin|faucet|mixer|wc\b|urinal|accessor|paper|"
     r"brush|bin\b|pedal|mirror|door|curtain|blind|carpet|rug|camera|cam\b|target|donel|grille|vent|soil|branch|"
-    r"leaf|leaves|tree|bush")
+    r"leaf|leaves|tree|bush|"
+    # zal kitchenn: the window became «Стеллаж металлический», the kitchen island a sofa, a radiator an item
+    r"window|windoor|окн|glazing|стеклопакет|kitchen|кухн|radiator|радиат|convector|конвектор|ottimo|cordivari|"
+    r"zehnder|arbonia|irsap|kermi|calathea|dieffenbach|sansevier|strelitz|olea\b|olive|fern|cactus|succulent|"
+    r"\btv\b|television|телевиз|soundbar|saundbar|devialet")
 PROP = re.compile(r"(?i)book(?!shel|case)|vase|frame|photo|foto|sleeve|candle|decor|statue|sculpt|cup|bottle|plate|airpod")
 SOFT_MAT = re.compile(r"(?i)sofa|fabric|textile|velvet|boucle|linen|flax|cushion|pillow|upholst|leather|ткань|обив")
 
@@ -250,11 +254,17 @@ def _split(parts):
     return cl
 
 
+WINDOW = re.compile(r"(?i)window|windoor|wind_?door|окн|стеклопакет|glazing|\brama\b|подоконн|\bsliv\b|отлив")
+
+
 def _skip_unit(u, walls_rects, counters):
     nm = " ".join([u.src] + u.names)
     body = [p for p in u.parts if not p.prop]
     if not body:
         return "props"
+    win = [p for p in u.parts if WINDOW.search(p.name) or any(WINDOW.search(m or "") for m in p.mats)]
+    if win and len(win) >= 0.5 * len(u.parts):  # a window unit (frames named Object…, materials WindDoor / Rama /
+        return "window"                         # Sliv): the filling of an opening, not furniture (zal kitchenn)
     if sum(1 for p in u.parts if SKIP.search(p.name) or SKIP.search(u.src)) >= 0.5 * len(u.parts):
         return "not furniture (%s)" % nm[:40]
     w, d = u.hi[0] - u.lo[0], u.hi[1] - u.lo[1]
@@ -271,6 +281,8 @@ def _skip_unit(u, walls_rects, counters):
     thin = min(w, d)
     nv = sum(p.nv for p in body)
     if thin <= 150 and max(w, d) >= 900 and u.h >= 900 and nv <= 40:
+        return "panel"
+    if thin <= 40 and max(w, d) >= 1200:        # a cladding / splashback panel (zal kitchenn: marble 4805×20×645)
         return "panel"
     if u.h >= 2000 and thin <= 350:
         return "door / panel"
@@ -350,6 +362,19 @@ def _sig(u, size):
     return (len(u.parts), nv)
 
 
+def _top_area(v, faces):
+    """Plan area of the upward faces of a mesh (mm²)."""
+    F = np.asarray(faces.tris, dtype=np.int64) if hasattr(faces, "tris") else \
+        np.array([f[1] if isinstance(f, tuple) and len(f) == 2 else f for f in faces], dtype=np.int64)
+    if not len(F):
+        return 0.0
+    F = F[(F < len(v)).all(1)]
+    a, b, c = v[F[:, 0]], v[F[:, 1]], v[F[:, 2]]
+    n = np.cross(b - a, c - a)
+    up = n[:, 2] > 0.7 * np.linalg.norm(n, axis=1)
+    return float(0.5 * n[up, 2].sum())
+
+
 def collect(rows, meshes, k, d, out_dir):
     """rows: inventory (mm), meshes: idx -> (name, verts in scene units, faces). -> (items, signs)"""
     root, kids, by = _top_groups(rows)
@@ -388,6 +413,9 @@ def collect(rows, meshes, k, d, out_dir):
         if vw is None or len(vw) == 0:
             continue
         v = np.asarray(vw, float) * k
+        if z1 - z0 <= 200 and z0 <= 50 and min(x1 - x0, y1 - y0) >= 1500 and _top_area(v, faces) < 0.3 * (x1 - x0) * (y1 - y0):
+            continue                             # a skirting run round the room, not a podium (zal kitchenn: one
+                                                 # Line glued the bar stools and the radiator into a 5.8 m «sofa»)
         groups.setdefault(root(r), []).append(Part(r, v, faces))
     units = []
     for g, parts in groups.items():

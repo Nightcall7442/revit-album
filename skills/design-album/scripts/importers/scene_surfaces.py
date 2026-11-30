@@ -119,6 +119,13 @@ def _faces_of_lines(lines):
                 f = Polygon(ring).buffer(5, join_style=2)
                 if f.area > 0.5e6:
                     faces.append(f)
+    if not faces:                                   # an open spline FloorGenerator fills as closed (zal kitchenn:
+        for ln in lines:                            # both ends on one wall line) - its closing chord
+            p = [tuple(q) for q in ln["p"]]
+            if not ln.get("closed") and len(p) >= 3:
+                f = Polygon(p).buffer(0)
+                if f.area > 0.5e6:
+                    faces.append(f)
     return faces
 
 

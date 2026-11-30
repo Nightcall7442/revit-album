@@ -115,6 +115,16 @@ def test_overlapping_wardrobes(make_project):
     assert "FURN_OVERLAP" in codes(make_project(m))
 
 
+def test_units_touching_by_a_hairline_do_not_overlap(make_project):
+    """L-114: kitchen modules of the model meet with 3-5 mm of noise - not a clash; 47 mm still is."""
+    def m(d):
+        d["furniture"] += [{"name": "Кухня", "kind": "kitchen_base", "room": "Комната",
+                            "poly": [[400, 3400], [1000, 3400], [1000, 3900], [400, 3900]]},
+                           {"name": "Кухня", "kind": "kitchen_base", "room": "Комната",
+                            "poly": [[995, 3400], [1500, 3400], [1500, 3900], [995, 3900]]}]
+    assert not [i for i in validate.run(make_project(m)) if i["code"] == "FURN_OVERLAP" and "«Кухня» и «Кухня»" in i["msg"]]
+
+
 def test_boundary_point_belongs_to_facing_room(urgench):
     assert urgench.room_of_point((700, 3880))["name"] == "Санузел совмещённый"
 

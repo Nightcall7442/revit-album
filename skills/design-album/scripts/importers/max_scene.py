@@ -511,7 +511,20 @@ def main(path, out, units=None, cut=1100.0, floor=0.0):
         parts = plan_parts(segs)
         if parts:
             r["plan_parts"] = [[round(c, 1) for c in q] for q in parts]
-    if any(r.get("plan_parts") for r in rows):   # the scene check compares walls with these pieces
+            continue
+        pg = plan_gaps(segs)                     # one straight wall with holes cut in it: the holes are openings
+        msh = meshes.get(r.get("idx"))
+        if pg and msh is not None:
+            along_x, gaps = pg
+            vmm = msh[1] * k
+            holes = []
+            for a, b in gaps:
+                hh = hole_height(vmm, msh[2], along_x, (a + b) / 2.0, bz0, bz1)
+                if hh and hh[1] - hh[0] >= 300:
+                    holes.append([round(a, 1), round(b, 1), round(hh[0], 1), round(hh[1], 1)])
+            if holes:
+                r["plan_gaps"] = holes
+    if any(r.get("plan_parts") or r.get("plan_gaps") for r in rows):   # the scene check compares walls with these
         p_inv = os.path.join(out, "inventory.json")
         inv = json.load(open(p_inv, encoding="utf-8"))
         inv["nodes"] = rows
@@ -666,6 +679,83 @@ def plan_parts(segs, fill=0.85):
     return rects
 
 
+def plan_gaps(segs, min_gap=300.0):
+    """The cut of ONE straight wall object with holes cut in it (zal kitchenn: Box006 - a box with a window and a
+    balcony door cut by Edit Poly; its bounding box is a solid wall): the gaps along the wall between its pieces ->
+    (along_x, [(a, b)]), or None when the cut is one piece / not closed / not axis-parallel."""
+    if not segs or any(abs(s[0] - s[2]) > 1.0 and abs(s[1] - s[3]) > 1.0 for s in segs):
+        return None
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+    from collections import Counter, defaultdict
+    lines = unary_union([LineString([(s[0], s[1]), (s[2], s[3])]) for s in segs
+                         if abs(s[0] - s[2]) + abs(s[1] - s[3]) > 1e-6])
+    gx0, gy0, gx1, gy1 = lines.bounds
+    along_x = (gx1 - gx0) >= (gy1 - gy0)
+    deg = Counter()
+    for g in getattr(lines, "geoms", [lines]):
+        c = list(g.coords)
+        deg[(round(c[0][0], 1), round(c[0][1], 1))] += 1
+        deg[(round(c[-1][0], 1), round(c[-1][1], 1))] += 1
+    ends = defaultdict(list)                     # the open sides of a hole: loose ends on one line across the wall
+    for (px, py), n in deg.items():
+        if n == 1:
+            ends[round(px) if along_x else round(py)].append((px, py))
+    extra = []
+    for pts in ends.values():
+        pts.sort(key=lambda q: q[1] if along_x else q[0])
+        extra += [LineString([a, b]) for a, b in zip(pts, pts[1:])]
+    if extra:
+        lines = unary_union([lines] + extra)
+    polys = list(polygonize(lines))
+    if len(polys) < 2:
+        return None
+    ivs = sorted(((q.bounds[0], q.bounds[2]) if along_x else (q.bounds[1], q.bounds[3])) for q in polys)
+    merged = []
+    for a, b in ivs:
+        if merged and a <= merged[-1][1] + 1.0:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    gaps = [(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1) if merged[i + 1][0] - merged[i][1] >= min_gap]
+    return (along_x, gaps) if gaps else None
+
+
+def hole_height(vmm, faces, along_x, s_mid, z_lo, z_hi):
+    """(bottom, top) of the hole in a wall mesh at s_mid along the wall: the vertical cut there, the largest stretch of
+    the wall's height the mesh does not cover (a window: sill..head; a door: floor..head)."""
+    ax = 0 if along_x else 1
+    s = vmm[:, ax] - s_mid
+    if hasattr(faces, "tris"):
+        F = np.asarray(faces.tris, dtype=np.int64)
+    else:
+        fl = list(faces)
+        plain = fl and len(fl[0]) == 3 and not isinstance(fl[0][1], (list, tuple))
+        F = np.array(fl if plain else list(_tri(fl)), dtype=np.int64)
+    F = F[(F < len(vmm)).all(1)] if len(F) else F
+    sf = s[F]
+    cross = (sf.min(axis=1) < 0) & (sf.max(axis=1) > 0)
+    cov = []
+    for tri in F[cross]:
+        zs = []
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            si, sj = s[tri[i]], s[tri[j]]
+            if (si < 0) != (sj < 0):
+                t = si / (si - sj)
+                zs.append(vmm[tri[i], 2] + t * (vmm[tri[j], 2] - vmm[tri[i], 2]))
+        if len(zs) == 2:
+            cov.append((min(zs), max(zs)))
+    cov.sort()
+    best, cur = (z_lo, z_hi) if not cov else None, z_lo
+    for a, b in cov:
+        if a > cur + 1.0 and (best is None or a - cur > best[1] - best[0]):
+            best = (cur, a)
+        cur = max(cur, b)
+    if z_hi > cur + 1.0 and (best is None or z_hi - cur > best[1] - best[0]):
+        best = (cur, z_hi)
+    return best
+
+
 def scene_objects(rows):
     """Inventory rows (mm) -> objects for scene_draft: plan rect, z range, flat primitive flag. A wall object whose
     cut is several rectangles (plan_parts) gives one object per rectangle, under its own name (L-112)."""
@@ -691,7 +781,8 @@ def scene_objects(rows):
         else:
             continue
         out.append(dict(name=r.get("name") or "", parent=r.get("parent"), cls=r["class"], nverts=r.get("nverts"),
-                        rect=(x0, y0, x1, y1), z0=z0, z1=z1, flat=flat, mods=r.get("mods") or []))
+                        rect=(x0, y0, x1, y1), z0=z0, z1=z1, flat=flat, mods=r.get("mods") or [],
+                        **({"gaps": r["plan_gaps"]} if r.get("plan_gaps") else {})))
     return out
 
 

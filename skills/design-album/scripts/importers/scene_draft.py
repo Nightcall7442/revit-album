@@ -278,11 +278,40 @@ def _crosses_walls(r, mass):
     return len(parts) >= 2
 
 
+KITCHEN = re.compile(r"kitchen|кухон|кухн", re.I)
+
+
+def _kitchen_kind(o, mass):
+    """A module of a kitchen model (named «kitchen_…» by its catalogue: zal kitchenn) by its height: base units on
+    the floor up to the worktop, a free-standing run is an island, a floor-to-ceiling unit a tall cabinet, a low one a
+    stand; wall units (hung high) and the worktop / handles are not floor furniture."""
+    z0, z1 = o["z0"], o["z1"]
+    if z0 > 300 or z1 <= 150:                 # wall units / worktop / handles; the plinth under the units
+        return None, None
+    if z1 <= 600:
+        return "cabinet", "Тумба низкая"
+    if z1 >= 1800:
+        return "cabinet", "Шкаф-колонна"
+    if mass is not None and box(*o["rect"]).distance(mass) > 300:
+        return "kitchen_base", "Кухонный остров"
+    return "kitchen_base", "Кухня, нижние модули"
+
+
 def furniture(objects, rooms_hint=None, walls=None):
     mass = unary_union(walls) if walls else None
     items = []
     for o in objects:
         if o["z0"] > 1500 or (o["z1"] - o["z0"]) < 30:
+            continue
+        if KITCHEN.search((o["name"] or "") + " " + (o.get("parent") or "")) and not furniture_kind(o["name"])[0]:
+            kind, disp = _kitchen_kind(o, mass)
+            if kind is None:
+                continue
+            x0, y0, x1, y1 = o["rect"]
+            if (x1 - x0) < 150 or (y1 - y0) < 150 or _crosses_walls(o["rect"], mass):
+                continue
+            items.append(dict(kind=kind, name=disp, rect=[x0, y0, x1, y1], src=o["name"], group=o.get("parent"),
+                              z1=o["z1"], z0=o["z0"]))
             continue
         kind, disp = furniture_kind(o["name"])
         if kind and o["z0"] > 600 and kind not in ("basin", "wc", "tv", "sink"):
@@ -327,8 +356,15 @@ def furniture(objects, rooms_hint=None, walls=None):
         for m in merged:
             mb = box(*m["rect"])
             same_group = it["group"] and it["group"] == m["group"]
+            modules = it["kind"] == "kitchen_base" or KITCHEN.search(it["src"] or "")   # kitchen units stay units:
+            if modules and b.area > 0 and b.intersection(mb).area >= 0.8 * b.area:   # (a part inside a bigger unit
+                m["z1"] = max(m["z1"], it["z1"])                                     # is that unit's)
+                m["z0"] = min(m["z0"], it["z0"])
+                break
+            if modules and m["name"] != it["name"]:                                  # an L-run is not its bounding box
+                continue
             if m["kind"] == it["kind"] and (b.intersection(mb).area > 0.3 * min(b.area, mb.area) or
-                                             (same_group and b.distance(mb) < 50)):
+                                             (same_group and b.distance(mb) < 50 and not modules)):
                 u = b.union(mb).bounds
                 m["rect"] = list(u)
                 m["z1"] = max(m["z1"], it["z1"])
@@ -455,7 +491,10 @@ def _bounds(poly):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-LIGHT_NAME = re.compile(r"arkos|light|lamp|светил|люстр|\bбра\b|spot|pendant|chandelier|track|downlight|sconce|luminaire",
+LIGHT_NAME = re.compile(r"arkos|light|lamp|светил|люстр|\bбра\b|spot|pendant|chandelier|track|downlight|sconce|luminaire|"
+                        # fixtures named by their catalogue (zal kitchenn: dsi_piurpiano, St_Luce_Tuore, CENTIАNA)
+                        r"st[_ ]?luce|maytoni|odeon|lightstar|arte[_ ]?lamp|citilux|lussole|favourite|newport|"
+                        r"centi[aа]na|piurpiano|\bdsi[_ ]|technolux|nowodvorski|ideal[_ ]?lux|flos\b|artemide|vibia",
                         re.I)
 EQUIP = [(re.compile(r"cassette|кассетн|conditioner|кондицион|split|сплит", re.I), "ac", "Кондиционер кассетный"),
          (re.compile(r"espresso|coffee\s*machine|кофемаш|victor|arduino|marzocco|simonelli|nuova", re.I), "coffee",
@@ -484,11 +523,16 @@ def _by_parent(objs):
     return out
 
 
+RENDER_LIGHT = re.compile(r"(?i)vray|v-ray|corona|\bomni|fstop|photometric|skylight|ies[_ ]?sky|\bsun\b|"
+                          r"mr[_ ]?area|arnold|redshift")     # light sources of the renderer, not fixtures (zal kitchenn)
+
+
 def lights(objects, zone, storey):
     """Light fixtures of the model: tracks / linear profiles (long thin) and point fixtures, with their heights; the
     classification (recessed / surface / pendant / track spot) needs the rooms' ceilings - senior.lighting_from_model.
     Fixtures outside the plan or above the slab (parked, hidden) are dropped."""
-    lo = [o for o in objects if o.get("rect") and LIGHT_NAME.search((o["name"] or "") + " " + (o.get("parent") or ""))]
+    lo = [o for o in objects if o.get("rect") and LIGHT_NAME.search((o["name"] or "") + " " + (o.get("parent") or ""))
+          and not RENDER_LIGHT.search((o["name"] or "") + " " + (o.get("cls") or ""))]
     tracks, points = [], []
     for o in lo:
         x0, y0, x1, y1 = o["rect"]
@@ -730,6 +774,7 @@ def build(objects, ceil, path, png=None, slab=None):
     ws = []
     front_ops = []
     ledges = []
+    cut_boxes = []                              # openings cut in a wall's mesh: doors drawn in them are theirs
     for i, c in enumerate(walls, 1):
         x0, y0, x1, y1 = [round(v) for v in c["rect"]]
         ws.append(dict(id="W%d" % i, kind="existing", rect=[x0, y0, x1, y1], source=c["name"], check=True))
@@ -743,6 +788,15 @@ def build(objects, ceil, path, png=None, slab=None):
                                   c=round((x0 + x1) / 2 if horiz else (y0 + y1) / 2), w=int(L - 100),
                                   h=int(round(s1 - s0)), sill=int(round(s0)), check=True,
                                   evidence="модель: стена из частей под и над окном"))
+        for a_, b_, h0, h1 in c.get("gaps") or []:   # holes cut in the wall's mesh (Edit Poly / Boolean)
+            horiz = (x1 - x0) >= (y1 - y0)
+            win = h0 > 300
+            pref = "ОК" if win else "Д"
+            front_ops.append(dict(id="%s.W%d.%d" % (pref, i, round(a_)), mark="%s-?" % pref, kind="window" if win else "door",
+                                  wall="W%d" % i, c=int(round((a_ + b_) / 2.0)), w=int(round((b_ - a_) / 10.0) * 10),
+                                  h=int(round((h1 - h0) / 10.0) * 10), sill=int(round(h0 / 10.0) * 10) if win else 0,
+                                  check=True, evidence="модель: проём вырезан в стене %s" % c["name"]))
+            cut_boxes.append(box(a_, y0, b_, y1) if horiz else box(x0, a_, x1, b_))
     for j, f in enumerate(facades(objects, walls), 1):
         x0, y0, x1, y1 = [round(v) for v in f["rect"]]
         horiz = (x1 - x0) >= (y1 - y0)
@@ -817,6 +871,8 @@ def build(objects, ceil, path, png=None, slab=None):
         if dr.get("used"):
             continue
         db = box(*dr["rect"])
+        if any(cb.buffer(150).contains(db.centroid) for cb in cut_boxes):
+            continue                            # the leaf of an opening cut in the wall: the opening is there
         x0, y0, x1, y1 = dr["rect"]
         horiz = dr["horiz"]
         L = (x1 - x0) if horiz else (y1 - y0)

@@ -21,6 +21,17 @@ _RANGE = re.compile(r"(?<![\w.,/\-–])(?<!ГОСТ )(?<!ГОСТ Р )(?<!СП )
                     r"(\d+(?:,\d+)?)-(\d+(?:,\d+)?)(?![\w.,/\-–])")
 
 
+_LOOK = str.maketrans("АВЕКМНОРСТХаеорсух", "ABEKMHOPCTXaeopcyx")
+
+
+def _latin_word(m):
+    """A Latin word with a Cyrillic look-alike typed in it (a model name of the scene: «CENTIАNA») -> all Latin."""
+    w = m.group(0)
+    lat = sum(1 for ch in w if "A" <= ch <= "z")
+    cyr = sum(1 for ch in w if _CYR.match(ch))
+    return w.translate(_LOOK) if lat > cyr and all(not _CYR.match(ch) or ch in "АВЕКМНОРСТХаеорсух" for ch in w) else w
+
+
 def fix(s):
     if not isinstance(s, str) or not s:
         return s
@@ -28,6 +39,9 @@ def fix(s):
         return s.replace("-", "—")
     if not _CYR.search(s):
         return s                          # numbers, marks, codes, Latin names: as they are
+    s = re.sub(r"[A-Za-zА-Яа-яЁё]*[A-Za-z][A-Za-zА-Яа-яЁё]*", _latin_word, s)
+    if not _CYR.search(s):
+        return s
     t = s.replace("...", "…")
     t = re.sub(r'"([^"]+)"', "«\\1»", t)
     t = re.sub(r"[ \t]{2,}", " ", t)

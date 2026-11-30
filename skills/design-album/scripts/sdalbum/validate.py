@@ -240,7 +240,10 @@ def _furniture(P):
             zb = fb.get("z") or [0, fb.get("h", 900)]
             if za[0] >= zb[1] - 20 or zb[0] >= za[1] - 20:
                 continue                        # one hangs above the other (a shelf over a sofa)
-            ov = ga.intersection(gb).area
+            inter = ga.intersection(gb)
+            ov = inter.area
+            if ov > 0 and min(inter.bounds[2] - inter.bounds[0], inter.bounds[3] - inter.bounds[1]) <= 10:
+                continue                        # a strip <= 10 mm: units touching (model noise, the 5 mm snap)
             if ov > 0.002e6:                    # 2000 mm² - two wardrobes overlapping by 47 mm must be caught
                 out.append(I("FURN_OVERLAP", "warning", "«%s» и «%s» пересекаются (%.2f м²)" % (fa["name"], fb["name"], ov / 1e6),
                              ga.intersection(gb).centroid.coords[0]))

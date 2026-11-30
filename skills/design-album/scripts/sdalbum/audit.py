@@ -297,10 +297,21 @@ def run(d, base_dir):
         if what.startswith("покрытие пола"):     # (L-112) the plane under a tiled floor of the album (its material),
             if floor_mats & set(r.get("materials") or []):     # a covering mostly outside the rooms (a street /
                 continue                         # terrace plane) - not a covering the album lost
+            from shapely.geometry import box as _box, Polygon as _Pg
+            (x0_, y0_, x1_, y1_), _, _ = _rect(r)
+            rb = _box(x0_ + sx, y0_ + sy, x1_ + sx, y1_ + sy)
+            same = False                         # a layer of a floor zone of the album (a 6 mm sheet under the marble
+            for f in d.get("floors", []):        # zone of zal kitchenn): its outline is that zone's
+                for pg in f.get("polys") or []:
+                    try:
+                        zb = _box(*_Pg(pg).bounds)
+                    except Exception:
+                        continue
+                    if rb.area > 0 and rb.intersection(zb).area >= 0.8 * max(rb.area, zb.area):
+                        same = True
+            if same:
+                continue
             if rooms_u is not None and not rooms_u.is_empty:
-                from shapely.geometry import box as _box
-                (x0_, y0_, x1_, y1_), _, _ = _rect(r)
-                rb = _box(x0_ + sx, y0_ + sy, x1_ + sx, y1_ + sy)
                 if rb.area > 0 and rb.intersection(rooms_u).area < 0.5 * rb.area:
                     outside += 1
                     continue

@@ -38,7 +38,7 @@ RX = [
     ("chair", r"(?i)chair|стул|stool|alcor_brown"),
     ("console", r"(?i)console|консол|sideboard"),
     ("coffee_table", r"(?i)cocktail|coffee.?table|журнальн"),
-    ("table", r"(?i)table|стол|desk"),
+    ("table", r"(?i)table|стол|desk|dining.?set"),        # «Dining_Set_18»: the table of a dining set (zal kitchenn)
 ]
 NAME = {"dining_set": "Обеденная группа (стол + стулья)", "table": "Стол", "coffee_table": "Стол журнальный", "chair": "Стул", "armchair": "Кресло", "sofa": "Диван",
         "bench": "Скамья встроенная с мягкими элементами", "shelving": "Стеллаж", "bookshelf": "Полка книжная настенная",
@@ -117,6 +117,13 @@ def classify(it, m):
         return "sofa"
     if H >= 1000 and D <= 700:
         return "shelving"
+    if on_floor and 650 <= H <= 1000 and max(W, D) < 700 and m is not None:
+        try:                                    # a chair's top is its back, a table's its top (zal kitchenn: six
+            top = sum(a for z, a in m._faces_dir(2, 1) if z > 0.9 * H)     # 540×535×783 chairs were «Стол»)
+        except Exception:
+            top = None
+        if top is not None and top < 0.35 * W * D:
+            return "chair"
     if on_floor and 650 <= H <= 820 and W >= 500:
         return "table"
     if on_floor and 300 <= H < 560 and W >= 500 and D >= 300:

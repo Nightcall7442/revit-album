@@ -1508,6 +1508,12 @@ def _silhouette(m, place, z0, E, px=12.0):
 SCENE_ON_FITTED = ("molding", "curtain", "mirror", "light", "art", "radiator", "tv")
 
 
+def _near_s(wl, it, tol=300.0):
+    """A wall light of the elevation (s along the wall) has a scene silhouette of a light at it."""
+    xs = [p[0] for p in it.get("pts") or []]
+    return bool(xs) and min(xs) - tol <= wl.get("s", -1e9) <= max(xs) + tol
+
+
 def _all_walls(d, P, out):
     """Every wall of every room gets an elevation (the reference album: «развёртки всех стен»), in room order, each
     with the objects of the 3D scene standing at it (mouldings, panels, cabinets, curtains, wall lights). Walls that
@@ -1523,10 +1529,12 @@ def _all_walls(d, P, out):
             continue
         E = Elev(P, e)
         sc = ES.items(P, E, room["shp"], int(e.get("height") or P.ceiling))
-        if e.get("fixtures") or any(it.get("type") not in ("poly", "panel") for it in e.get("items", [])):
+        if e.get("fixtures") or any(it.get("type") not in ("poly", "panel", "wall_light") for it in e.get("items", [])):
             sc = [it for it in sc if it["cat"] in SCENE_ON_FITTED]
         else:                                      # the box outlines of the model give way to the real silhouettes
-            e["items"] = [it for it in e.get("items", []) if it.get("type") not in ("poly", "wall_light")]
+            lit = [it for it in sc if it.get("cat") == "light"]    # (a wall light the scene does not show as a body -
+            e["items"] = [it for it in e.get("items", []) if it.get("type") != "poly" and not (   # a light source
+                it.get("type") == "wall_light" and any(_near_s(it, x) for x in lit))]           # only - stays)
         e.setdefault("items", []).extend(sc)
     done = [(tuple(e["a"]), tuple(e["b"])) for e in out]
 

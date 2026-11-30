@@ -331,11 +331,16 @@ def _ceilings_from_model(d, base_dir, log, public):
             continue
         mine = [l for l in lights if r["shp"].buffer(50).contains(box(*l["rect"]).centroid)]
         on_slab = [l for l in mine if l["z1"] >= slab - 60]
-        hung = [l for l in mine if l["kind"] == "line"]
-        if on_slab or hung or any(r["shp"].intersects(box(*b)) for b, z in beams):
+        hung = [l for l in mine if l["kind"] == "line" and l["z0"] >= slab - 800]   # a track under the slab (a
+        if on_slab or hung or any(r["shp"].intersects(box(*b)) for b, z in beams):  # picture light on a wall is not)
             per[r["name"]] = ("open", slab)
         else:
-            per[r["name"]] = ("susp", d["levels"].get("ceiling", slab - 100))
+            # recessed point fixtures sit in the ceiling: their bottoms are its face (zal kitchenn: +3,400)
+            from collections import Counter
+            rec = Counter(int(round(l["z0"] / 10.0) * 10) for l in mine
+                          if l["kind"] == "point" and slab - 1500 < l["z0"] < slab - 60 and l["z1"] - l["z0"] <= 200)
+            z_ = rec.most_common(1)[0][0] if rec and rec.most_common(1)[0][1] >= 3 else d["levels"].get("ceiling", slab - 100)
+            per[r["name"]] = ("susp", z_)
     if not per:
         return
     lv = lambda z: ("+%.3f" % (z / 1000.0)).replace(".", ",")
@@ -445,6 +450,10 @@ def _lights_from_model(d, base_dir, log):
         if l["z0"] > ceil_of.get(r["name"], P.ceiling) + 20:
             hidden += 1
             continue
+        if l["z1"] < ceil_of.get(r["name"], P.ceiling) - 400 and \
+                r["shp"].exterior.distance(box(x0, y0, x1, y1)) <= 200:   # a line fixture on a wall well below the
+            l["kind"], l["low"] = "point", True                    # ceiling (a picture light): a wall light; a track
+            continue                                               # hung mid-room stays a track
         line = LineString([a, b]).intersection(r["shp"].buffer(-150))
         if line.is_empty or line.length < 400:
             continue
@@ -461,7 +470,8 @@ def _lights_from_model(d, base_dir, log):
         if r is None:
             continue
         C = ceil_of.get(r["name"], P.ceiling)
-        if l["z0"] >= C - 5:
+        flush = abs(l["z0"] - C) <= 30 and l["z1"] - l["z0"] <= 200     # a downlight flush with the ceiling face
+        if l["z0"] >= C - 5 and not flush:
             hidden += 1                                    # above the suspended ceiling: not seen, not built
             continue
         size = max(x1 - x0, y1 - y0)
@@ -492,8 +502,9 @@ def _lights_from_model(d, base_dir, log):
             kind, x, y = "track_spot", q.x, q.y
         else:
             x, y = p.x, p.y
-            if l["z0"] < C - 5 and l["z1"] > C + 20:
-                kind = "spot"                              # crosses the ceiling sheet: recessed
+            if flush or (l["z0"] < C - 5 and l["z1"] > C + 20) or (l["z1"] - l["z0"] <= 60 and size <= 250):
+                kind = "spot"                              # crosses / flush with the ceiling sheet, or a flat trim
+                                                           # in a lower ceiling zone (a box over the kitchen): recessed
             elif C - l["z1"] <= 100 and C - l["z0"] <= 350:
                 kind = "surface"                           # a short body fixed to the ceiling
             else:
