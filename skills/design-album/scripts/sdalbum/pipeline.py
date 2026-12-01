@@ -253,6 +253,14 @@ def _copy_assets(d, base, out):
             if os.path.isfile(src) and os.path.abspath(src) != os.path.abspath(dst):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy(src, dst)
+    # the scene's data (meshes of the elevations and of the 3D views, the inventory the scene check reads): a project
+    # built into another folder kept its paths but lost the files - the 3D views fell back to blocks
+    for p in [meta.get("elev_meshes"), meta.get("room_meshes"), os.path.join("import", "inventory.json")]:
+        if p and not os.path.isabs(p):
+            src, dst = os.path.join(base, p), os.path.join(out, p)
+            if os.path.isfile(src) and os.path.abspath(src) != os.path.abspath(dst) and not os.path.isfile(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy(src, dst)
     for k in ("logo", "logo_transparent"):
         p = meta.get(k)
         if p and not os.path.isabs(p) and os.path.isfile(os.path.join(base, p)):
