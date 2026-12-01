@@ -119,3 +119,12 @@ def test_lighting_plan_is_one_sheet_with_the_schedule(tmp_path):
     # 11 types of fixtures and 9 switches do not fit one column: the separate sheets stay
     U = album.Album(model.load(os.path.join(ex, "urgench-apartment", "project.json")), str(tmp_path / "u"), keys)
     assert len(U.sheets) == 5
+
+
+def test_an_oak_floor_of_the_model_is_boards_not_tiles():
+    """zal kitchenn: the FloorGenerator floor «111_222_toppas_topaz_Nugat» (oak textures, 1000×120) was named
+    «Плитка керамическая «111»»."""
+    from sdalbum.surfaces import _is_wood, _wood_label
+    z = dict(material="111_222_toppas_topaz_Nugat 11D1-1", tex_kind="wood", label="", name="Rectangle2059399552")
+    assert _is_wood(z) and _wood_label(z) == "Инженерная доска / паркет"
+    assert not _is_wood(dict(material="Marble_Calacatta Warm Gold", tex_kind="tile"))

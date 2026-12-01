@@ -398,13 +398,23 @@ def _floors(d, base_dir, log):
             ("bar", "R11, противоскользящий" if public else "", "Керамогранит 10 мм; плиточный клей; обмазочная гидроизоляция; стяжка"),
             ("service", "R10" if public else "", "Керамогранит 10 мм; плиточный клей; стяжка"),
             ("wet", "R10" if public else "", "Керамогранит 10 мм; плиточный клей; обмазочная гидроизоляция с заведением на стены 200 мм; стяжка")]
+    wood = _is_wood(base)                         # oak / parquet textures: boards, not tiles (zal kitchenn)
     for key, cls_txt, layers in spec:
         rooms = groups.get(key)
         if not rooms:
             continue
+        if wood and key != "wet":
+            L_, W_ = max(tile), min(tile)
+            out.append(dict(id=MK.floor_id(out, "доска", "plank"), material="%s %d×%d" % (_wood_label(base), L_, W_),
+                            pattern="plank", plank=[L_, W_], along="x" if tile[0] >= tile[1] else "y",
+                            rooms=[r["name"] for r in rooms], reserve=0.07, proposed=True, source="model", src=base["name"],
+                            layers="Инженерная доска 15 мм; клей / подложка 3 мм; стяжка (толщину уточнить)"))
+            continue
         out.append(dict(id=MK.floor_id(out, mat, "tile"), material="%s %s%s" % (mat, "×".join(map(str, tile)), (", " + cls_txt) if cls_txt else ""),
                         pattern="tile", tile=tile, rooms=[r["name"] for r in rooms], layers=layers, reserve=0.1,
                         proposed=True, source="model", src=base["name"]))
+    if wood:
+        mat = _wood_label(base)                   # (the decision log names the boards too)
     for r in other:                               # not under the model's floor: by its use
         wet = r.get("cls") == "wet"
         out.append(dict(id=MK.floor_id(out, "керамогранит", "tile"), material="Керамогранит 600×600%s" % (", R10" if public else ""), pattern="tile",
@@ -459,6 +469,27 @@ def _floors(d, base_dir, log):
 def _generic(name):
     from importers.scene_surfaces import generic_material
     return generic_material(name or "")
+
+
+WOOD_RX = r"(?i)\boak|wood|parquet|паркет|laminat|ламинат|\bдуб|доск|engineered|plank|walnut|орех|ash\b|ясен"
+
+
+def _is_wood(z):
+    import re
+    return z.get("tex_kind") == "wood" or bool(re.search(WOOD_RX, " ".join(
+        [z.get("material") or "", z.get("label") or "", z.get("name") or ""])))
+
+
+def _wood_label(z):
+    """«Инженерная доска «Coswick Almond»» - the board by its texture / material when they name it."""
+    from importers.scene_surfaces import generic_material
+    lbl = (z.get("label") or "").strip()
+    nm = (z.get("material") or "").split("_")[0].strip()
+    if lbl:
+        return "Инженерная доска / паркет «%s»" % lbl
+    if nm and not generic_material(z.get("material") or "") and not nm.isdigit():
+        return "Инженерная доска / паркет «%s»" % nm
+    return "Инженерная доска / паркет"
 
 
 def _mat_label(z, small=False):

@@ -21,7 +21,7 @@ COL_A_W = S.STAMP_A_W
 COL_A_TOP = 292.0
 COL_A_BOTTOM = 5.0 + S.STAMP_A_H + 3.0
 PLAN_AREA_A = (24.0, 9.0, COL_A_X - 6.0, 277.0)   # x0, y0, x1, y1 on the sheet for plan viewports
-SCALES = (50, 75, 100)
+SCALES = (25, 30, 40, 50, 75, 100)        # the largest that fits: a small flat is not drawn at 1:50 in a corner
 HEALABLE = ("LINE_THROUGH_TEXT", "TEXT_ON_WALL", "TEXT_OVERLAP")
 
 SHEET_TITLES = {
