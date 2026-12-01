@@ -368,7 +368,8 @@ def elev_scale(E, e, lim, hlim=VIEW_TOP - VIEW_BOTTOM - 12.0):
     return ELEV_SCALES[-1]
 
 
-CAP_W = 22.0                      # the caption «Вид N / 1 : 25» to the right of a view (reference album)
+CAP_W = 18.0                      # the caption «Вид N / 1 : 25» to the right of a view (reference album; 18 lets
+                                  # a 5.6 m wall go 1:25 instead of 1:30 - studio review «побольше»)
 VIEW_GAP = 6.0
 
 

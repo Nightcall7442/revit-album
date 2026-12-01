@@ -335,7 +335,7 @@ class Album:
                 from . import sheets_nodes as SN
                 if SN.has_data(self):
                     n += 1
-                    self.sheets.append((n, key, SHEET_TITLES[key], "1:5, 1:%d" % SN.LEVELS_K, SN.nodes_sections, None))
+                    self.sheets.append((n, key, SHEET_TITLES[key], SN.scale_label(self), SN.nodes_sections, None))
                 continue
             if key == "contents":
                 from . import sheets_summary as SU

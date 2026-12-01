@@ -311,7 +311,7 @@ def explanatory_sheet(A, no, title, scale):
             pic = None
     if pic:
         iw, ih = Image.open(pic).size
-        bw, bh = 80.0, max(30.0, yb - 10.0 - 26.0)
+        bw, bh = 160.0, max(30.0, yb - 10.0 - 26.0)       # the whole free right part (studio review: «побольше»)
         s_ = min(bw / iw, bh / ih)
         img = psp.add_image(A.image(os.path.basename(pic), pic), insert=(250.0 + (bw - iw * s_) / 2.0, yb - 10.0 - ih * s_),
                             size_in_units=(iw * s_, ih * s_), dxfattribs={"layer": "SD_Мебель"})

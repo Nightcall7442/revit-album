@@ -225,56 +225,99 @@ def has_data(A):
     return bool(A.P.floors)
 
 
-def nodes_sections(A, no, title, scale):
-    P = A.P
-    psp = A.make_sheet(no, title, scale, None, header=False, kind="B")
-    floors = [f for f in P.floors]
-    n = 0
-    x, y_top = 26.0, 272.0
-    col_w = 200.0
-    sub = 0
+PIE_SCALES = (2, 4, 5, 10)            # ГОСТ 2.302: the largest that fits the sheet (studio review: «побольше»)
+LEVEL_SCALES = (20, 25, 30, 40, 50)
+AREA = (26.0, 26.0, 410.0, 272.0)      # stamp B sheet: x0, y0 (over the stamp strip), x1, y1
+TITLE_H, GAP = 9.0, 8.0
 
-    def place(fn, args, k, caption):
-        nonlocal y_top, n, sub
-        blk, off = A.model_block(no, sub)
-        sub += 1
-        win = fn(blk, *args, k=k)
-        w, h = (win[2] - win[0]) / k, (win[3] - win[1]) / k
-        if w > col_w:
-            win = (win[0], win[1], win[0] + col_w * k, win[3])
-            w = col_w
-        n += 1
-        yb = S.view_title(psp, x, y_top, "Узел %d. %s" % (n, caption), "1:%d" % k)
-        rr = A.vp(psp, off, win, (x, yb - 2.0 - h), k)
-        y_top = rr[1] - 9.0
-        return rr
 
-    for f in floors:
-        if y_top < 60.0:
-            break
-        place(draw_pie, (f,), PIE_K, "Пирог пола: %s" % _short(f))
-    if len(floors) >= 2 and y_top >= 70.0:
+def _nodes(P):
+    """[(fn, args, caption, kind)] of the sheet: the build-ups, the joint, the heights."""
+    floors = list(P.floors)
+    out = [(draw_pie, (f,), "Пирог пола: %s" % _short(f), "pie") for f in floors]
+    if len(floors) >= 2:
         a, b = sorted(floors, key=pie_thickness)[-1], sorted(floors, key=pie_thickness)[0]
-        place(draw_joint, (a, b), PIE_K, "Стык напольных покрытий под дверным полотном")
-    # the heights - on the right half
+        out.append((draw_joint, (a, b), "Стык напольных покрытий под дверным полотном", "pie"))
     rough = max((pie_thickness(f) for f in floors), default=0.0)
-    blk, off = A.model_block(no, sub)
-    k = LEVELS_K
-    win = draw_levels(blk, P, k, rough)
-    h = (win[3] - win[1]) / k
-    if h > 230.0:
-        k = 50
-        blk, off = A.model_block(no, sub + 1)
-        win = draw_levels(blk, P, k, rough)
-        h = (win[3] - win[1]) / k
-    n += 1
-    yb = S.view_title(psp, 240.0, 272.0, "Узел %d. Высотные данные, заложенные при проектировании" % n, "1:%d" % k)
-    rr = A.vp(psp, off, win, (240.0, yb - 2.0 - h), k)
-    lines = A.note_lines("sections", [
+    out.append((lambda sp, k=LEVELS_K: draw_levels(sp, P, k, rough), (), "Высотные данные, заложенные при проектировании",
+                "levels"))
+    return out
+
+
+def _pack(sizes, notes_h, notes_w):
+    """Columns left to right, the views top-down in each; the notes under the last column (or a column of their own).
+    sizes: [(w, h)] of the views with their titles. -> [(x, y_top)] + notes (x, y_top), or None when the sheet is short."""
+    x0, y0, x1, y1 = AREA
+    pos, x, y, cw = [], x0, y1, 0.0
+    for w, h in sizes:
+        if y - h < y0 and y < y1:                    # the column is full: the next one
+            x, y, cw = x + cw + GAP * 2, y1, 0.0
+        if y - h < y0 or x + w > x1:
+            return None
+        pos.append((x, y))
+        y -= h + GAP
+        cw = max(cw, w)
+    if y - notes_h >= y0 and x + notes_w <= x1:     # the notes under the last view
+        return pos, (x, y)
+    x, y = x + cw + GAP * 2, y1
+    if x + notes_w <= x1:
+        return pos, (x, y)
+    return None
+
+
+def _lines(A):
+    return A.note_lines("sections", [
         "Пироги пола - по составу из проекта; толщина без указания в материале принята типовой (помечено «уточнить»).",
         "Чистовые покрытия разных помещений - в одном уровне ±0,000; разницу толщин добирает стяжка.",
     ])
-    y_n, hn = min(rr[1] - 8.0, 120.0), None          # under the heights, above the stamp B strip (top 20)
-    while y_n - S.notes_height(lines, 168.0, hn) < 26.0 and (hn or S.NOTE_H) > 1.6:
-        hn = round((hn or S.NOTE_H) - 0.1, 2)
-    S.notes(psp, 235.0, y_n, lines, 168.0, h=hn)
+
+
+def layout(A):
+    """(nodes, scales, positions, notes position) of the sheet - the largest scales that fit (cached)."""
+    if getattr(A, "_nodes_layout", None) is not None:
+        return A._nodes_layout
+    P = A.P
+    nodes = _nodes(P)
+    lines = _lines(A)
+    notes_w = 168.0
+    scratch = S.new_doc().modelspace()
+    plan = None
+    for kp in PIE_SCALES:                         # the build-ups as big as the sheet takes, then the heights
+        for kl in LEVEL_SCALES:
+            sizes, wins = [], []
+            for fn, args, cap, kind in nodes:
+                k = kp if kind == "pie" else kl
+                win = fn(scratch, *args, k=k)
+                wins.append((win, k))
+                sizes.append(((win[2] - win[0]) / k, (win[3] - win[1]) / k + TITLE_H))
+            got = _pack(sizes, S.notes_height(lines, notes_w) + 4.0, notes_w)
+            if got:
+                plan = (sizes, got, [k for _, k in wins])
+                break
+        if plan:
+            break
+    if plan is None:                               # (never on a flat: the smallest scales, one after another)
+        ks = [PIE_SCALES[-1] if kd == "pie" else LEVEL_SCALES[-1] for *_, kd in nodes]
+        plan = (None, None, ks)
+    sizes, got, ks = plan
+    pos, npos = got if got else ([(AREA[0], AREA[3] - i * 60.0) for i in range(len(nodes))], (240.0, 120.0))
+    A._nodes_layout = (nodes, ks, pos, npos)
+    return A._nodes_layout
+
+
+def scale_label(A):
+    nodes, ks, _, _ = layout(A)
+    return ", ".join("1:%d" % k for k in sorted(set(ks)))
+
+
+def nodes_sections(A, no, title, scale):
+    psp = A.make_sheet(no, title, scale, None, header=False, kind="B")
+    nodes, ks, pos, npos = layout(A)
+    lines, notes_w = _lines(A), 168.0
+    for n, ((fn, args, cap, kind), k, (x, y)) in enumerate(zip(nodes, ks, pos), 1):
+        blk, off = A.model_block(no, n - 1)
+        win = fn(blk, *args, k=k)
+        h = (win[3] - win[1]) / k
+        yb = S.view_title(psp, x, y, "Узел %d. %s" % (n, cap), "1:%d" % k)
+        A.vp(psp, off, win, (x, yb - 2.0 - h), k)
+    S.notes(psp, npos[0] - 5.0, npos[1], lines, notes_w)
