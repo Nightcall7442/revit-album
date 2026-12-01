@@ -128,3 +128,22 @@ def test_an_oak_floor_of_the_model_is_boards_not_tiles():
     z = dict(material="111_222_toppas_topaz_Nugat 11D1-1", tex_kind="wood", label="", name="Rectangle2059399552")
     assert _is_wood(z) and _wood_label(z) == "Инженерная доска / паркет"
     assert not _is_wood(dict(material="Marble_Calacatta Warm Gold", tex_kind="tile"))
+
+
+def test_scene_is_clipped_to_the_rooms_viewport_clipping():
+    """Studio review: a door leaf in its opening / a pane in the wall poked through the cut walls of the 3D view."""
+    from shapely.geometry import box
+    from sdalbum.iso3d import clip_to_rooms
+    room = box(0, 0, 5600, 5600)
+    t = np.array([[[100, 100, 0], [500, 100, 0], [100, 500, 0]],          # inside: kept
+                  [[5700, 100, 0], [5900, 100, 0], [5700, 300, 2000]],     # in the wall: gone
+                  [[5000, 100, 0], [6000, 100, 0], [5000, 100, 1000]]], float)   # across the face: cut at it
+    r = clip_to_rooms(t, room)
+    assert r[:, :, 0].max() <= 5600 + 5 + 1e-6 and len(r) >= 2
+
+
+def test_feature_lines_are_the_edges_of_a_box_not_its_diagonals():
+    from sdalbum.iso3d import feature_lines, _prism_tris
+    from shapely.geometry import box
+    lines = feature_lines(np.asarray(_prism_tris(box(0, 0, 1000, 600), 0.0, 900.0), float))
+    assert len(lines) == 12                                                 # a box: 12 edges, no face diagonals

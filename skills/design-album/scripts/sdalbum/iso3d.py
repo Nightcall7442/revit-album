@@ -378,6 +378,96 @@ def clip_below(tr, cut):
     return np.concatenate(out) if len(out) > 1 else out[0]
 
 
+def _clip_half(tr, a, b):
+    """Triangles cut by the vertical plane through the plan points a -> b, the part on its left kept."""
+    ax, ay = a
+    nx, ny = -(b[1] - ay), b[0] - ax                      # left normal of a -> b
+    d = (tr[:, :, 0] - ax) * nx + (tr[:, :, 1] - ay) * ny
+    inside = d >= -1e-6
+    ni = inside.sum(1)
+    out = [tr[ni == 3]]
+    for t, dd, ins in zip(tr[(ni > 0) & (ni < 3)], d[(ni > 0) & (ni < 3)], inside[(ni > 0) & (ni < 3)]):
+        poly = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if ins[i]:
+                poly.append(t[i])
+            if ins[i] != ins[j]:
+                k = dd[i] / (dd[i] - dd[j])
+                poly.append(t[i] + k * (t[j] - t[i]))
+        for j in range(1, len(poly) - 1):
+            out.append(np.array([[poly[0], poly[j], poly[j + 1]]]))
+    return np.concatenate(out) if len(out) > 1 else out[0]
+
+
+def clip_to_rooms(tr, rooms, tol=5.0):
+    """«Viewport clipping» of the scene (studio review): what lies beyond the inner faces of the walls (a door leaf in
+    its opening, a reveal, a pane, a lamp body in the wall) is cut off; a triangle across a wall face is cut by its
+    plane (the walls of a room's outline - a reflex corner may trim a little more)."""
+    from shapely import contains_xy
+    from shapely.geometry.polygon import orient
+    if not len(tr):
+        return tr
+    zone = rooms.buffer(tol, join_style=2)
+    ins = contains_xy(zone, tr[:, :, 0].ravel(), tr[:, :, 1].ravel()).reshape(-1, 3)
+    n_in = ins.sum(1)
+    keep = [tr[n_in == 3]]
+    cross = tr[(n_in > 0) & (n_in < 3)]
+    if len(cross):
+        polys = getattr(zone, "geoms", [zone])
+        for pg in polys:
+            pg = orient(pg, 1.0)
+            cs = list(pg.exterior.coords)
+            part = cross
+            bx0, by0 = part[:, :, 0].min(1), part[:, :, 1].min(1)
+            bx1, by1 = part[:, :, 0].max(1), part[:, :, 1].max(1)
+            mine = (bx0 <= pg.bounds[2]) & (bx1 >= pg.bounds[0]) & (by0 <= pg.bounds[3]) & (by1 >= pg.bounds[1])
+            part = part[mine]
+            for a, b in zip(cs[:-1], cs[1:]):
+                if not len(part):
+                    break
+                part = _clip_half(part, a, b)
+            if len(part):
+                keep.append(part)
+    return np.concatenate(keep) if len(keep) > 1 else keep[0]
+
+
+def feature_lines(tr, angle=35.0, weld=1.0):
+    """Outline segments of a triangle soup (n×3×3): edges between faces turning more than `angle` and open edges -
+    the crisp edges of fronts, worktops and frames (the shading alone left them soft)."""
+    if not len(tr):
+        return np.zeros((0, 2, 3))
+    P = tr.reshape(-1, 3)
+    key = np.round(P / weld).astype(np.int64)
+    uq, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    F = inv.reshape(-1, 3)
+    V = np.zeros((len(uq), 3))
+    V[inv] = P
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    ln = np.linalg.norm(n, axis=1)
+    ok = ln > 1e-9
+    n[ok] /= ln[ok][:, None]
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    fid = np.concatenate([np.arange(len(F))] * 3)
+    E.sort(axis=1)
+    ue, einv, cnt = np.unique(E, axis=0, return_inverse=True, return_counts=True)
+    einv = einv.reshape(-1)
+    order = np.argsort(einv, kind="stable")
+    first = np.full(len(ue), -1)
+    second = np.full(len(ue), -1)
+    se = einv[order]
+    starts = np.r_[0, np.nonzero(np.diff(se))[0] + 1]
+    first[se[starts]] = fid[order][starts]
+    two = starts[cnt[se[starts]] >= 2]
+    second[se[two]] = fid[order][two + 1]
+    cosang = np.cos(np.radians(angle))
+    sharp = (cnt == 1) | ((second >= 0) & (np.einsum("ij,ij->i", n[first], n[np.maximum(second, 0)]) < cosang))
+    sharp &= ok[first]
+    seg = ue[sharp]
+    return np.stack([V[seg[:, 0]], V[seg[:, 1]]], axis=1)
+
+
 def _room_scene(P, cut):
     """Triangles and colours of the scene objects in the rooms (import/room_meshes.npz), cut at `cut`; None without."""
     import json as _json
@@ -392,7 +482,8 @@ def _room_scene(P, cut):
     names = _json.loads(str(z["names"]))
     mats = _json.loads(str(z["mats"]))
     sh = (P.meta or {}).get("scene_shift") or [0, 0]
-    T, C = [], []
+    rooms = unary_union([r["shp"] for r in P.rooms]) if P.rooms else None
+    T, C, Ls = [], [], []
     for i, (nm, mt) in enumerate(zip(names, mats)):
         v = z["v%d" % i].astype(float)
         v[:, 0] += sh[0]
@@ -400,12 +491,18 @@ def _room_scene(P, cut):
         f = z["f%d" % i]
         f = f[(f < len(v)).all(1)]
         tr = clip_below(v[f], cut)
+        if rooms is not None:
+            tr = clip_to_rooms(tr, rooms)
         if not len(tr):
             continue
         rgb = items3d.COLORS.get(items3d.family(mt, nm), items3d.COLORS[None])
         T.extend(tr)
         C.extend([tuple(rgb)] * len(tr))
-    return (T, C) if T else None
+        if len(tr) <= 60000:                    # a plant / a draped cloth: its edges would be a dark smudge
+            Ls.append(feature_lines(tr))
+    if not T:
+        return None
+    return T, C, (np.concatenate(Ls) if Ls else np.zeros((0, 2, 3)))
 
 
 def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT):
@@ -442,9 +539,12 @@ def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT
     covered = []
     items = list((d or {}).get("items") or P.d.get("items") or []) + list((d or {}).get("_items_bought") or P.d.get("_items_bought") or [])
     scene = _room_scene(P, cut)
+    lines = None
     if scene is not None:                       # the scene itself: every part as in 3ds Max, each copy at its turn
+        shell = np.asarray(T, float) if T else np.zeros((0, 3, 3))
         T.extend(scene[0])
         C.extend(scene[1])
+        lines = np.concatenate([feature_lines(shell), scene[2]]) if len(shell) else scene[2]
         items = []
     for it in items:
         if it.get("kind") in ("chandelier", "sconce") or (it.get("z0") or 0) > cut:
@@ -493,6 +593,11 @@ def render_models(P, out_png, d=None, elev=40.0, azim=-58.0, width=1900, cut=CUT
         add(_prism_tris(g, z0, min(z1, cut)), col)
     if not T:
         return None
+    if lines is not None:                       # the scene: z-buffer (no painter's overlaps), crisp outlines
+        raster3d.render_tris(np.asarray(T, float), np.asarray(C, float), out_png, elev=elev, azim=azim,
+                             width=max(width, 2600), ss=2, margin=0.02, lines=lines, edge_rgb=(70, 70, 74), edge_px=0.9,
+                             crop=True)
+        return out_png
     raster3d.render_painter(np.asarray(T, float), np.asarray(C, float), out_png, elev=elev, azim=azim, width=width, ss=2,
                             margin=0.02, edge_rgb=(90, 90, 92), crop=True)
     return out_png
