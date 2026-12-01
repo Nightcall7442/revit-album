@@ -93,7 +93,7 @@ def _layer(sp, x0, x1, y0, y1, kd, k):
     S.fill(sp, pts, rgb, "SD_Штриховка")
     if pat and (y1 - y0) >= 4:
         try:
-            S.hatch(sp, pts, (150, 150, 150), pat, scale=sc * k)
+            S.hatch(sp, pts, (150, 150, 150), pat, scale=sc * max(k, 5))     # (no denser than at 1:5)
         except Exception:
             pass
     S.poly(sp, pts, "SD_Тонкие", True, (40, 40, 40), 25)
@@ -225,7 +225,8 @@ def has_data(A):
     return bool(A.P.floors)
 
 
-PIE_SCALES = (2, 4, 5, 10)            # ГОСТ 2.302: the largest that fits the sheet (studio review: «побольше»)
+PIE_SCALES = (4, 5, 10)               # ГОСТ 2.302: the largest that fits the sheet (studio review: «побольше»); not
+                                       # 1:2 - its concrete hatch made the QA of every sheet of the album crawl
 LEVEL_SCALES = (20, 25, 30, 40, 50)
 AREA = (26.0, 26.0, 410.0, 272.0)      # stamp B sheet: x0, y0 (over the stamp strip), x1, y1
 TITLE_H, GAP = 9.0, 8.0
